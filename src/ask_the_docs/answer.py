@@ -218,8 +218,7 @@ def _compute_answer(
                     structured is not None and structured_answer_passes(structured, num_chunks=len(chunks))
                 )
                 text = structured.answer if structured is not None else ""
-                input_tokens = raw.input_tokens if raw is not None else None
-                output_tokens = raw.output_tokens if raw is not None else None
+                usage = raw
                 response_model = raw.response_model if raw is not None else None
             else:
                 result = client.generate_with_usage(attempt_prompt, system=system_prompt)
@@ -227,8 +226,7 @@ def _compute_answer(
                 # Same reasoning as the structured path's is_model_refusal above.
                 is_model_refusal = text.strip() == REFUSAL_MESSAGE
                 passed = is_model_refusal or citation_guardrail_passes(text, num_chunks=len(chunks))
-                input_tokens = result.input_tokens
-                output_tokens = result.output_tokens
+                usage = result
                 response_model = result.response_model
 
             duration = time.monotonic() - generate_start
@@ -241,16 +239,7 @@ def _compute_answer(
                 "gen_ai.provider.name": settings.generator.provider,
                 "gen_ai.request.model": settings.generator.model,
             }
-            if input_tokens is not None:
-                span.set_attribute("gen_ai.usage.input_tokens", input_tokens)
-                metrics.gen_ai_client_inference_usage_input_tokens.add(
-                    input_tokens, {**attrs, "gen_ai.token.modality": "text"}
-                )
-            if output_tokens is not None:
-                span.set_attribute("gen_ai.usage.output_tokens", output_tokens)
-                metrics.gen_ai_client_inference_usage_output_tokens.add(
-                    output_tokens, {**attrs, "gen_ai.token.modality": "text"}
-                )
+            metrics.record_token_usage(span, attrs, usage)
             metrics.gen_ai_client_inference_duration.record(duration, attrs)
             metrics.generate_latency_seconds.record(duration)
 

@@ -65,7 +65,7 @@ class GenerationResult:
     input_tokens: int | None
     output_tokens: int | None
     response_model: str | None = None
-    # Anthropic only: input_tokens excludes these, so cache hit ratio = read / (input + creation + read).
+    # Anthropic only: input_tokens here excludes these; metrics.record_token_usage adds them to the recorded total.
     cache_creation_input_tokens: int | None = None
     cache_read_input_tokens: int | None = None
 

@@ -441,3 +441,15 @@ def test_route_increments_route_counter(monkeypatch):
 
     after = _counter_value("route", intent="chitchat", source="rules")
     assert after - before == 1
+
+
+def test_cache_route_records_cache_read_tokens(monkeypatch):
+    model = "cache-route"
+    result = GenerationResult(text="answer [1]", input_tokens=5, output_tokens=7, cache_read_input_tokens=40)
+    monkeypatch.setattr("ask_the_docs.router.get_llm_client", lambda _: Mock(generate_with_usage=Mock(return_value=result)))
+
+    route("what is LoRA?", None, make_settings(provider="anthropic", model=model))
+
+    metric = find_metric(get_metrics_data(), "gen_ai.client.inference.usage.cache_read.input_tokens")
+    attrs = {"gen_ai.operation.name": "chat", "gen_ai.provider.name": "anthropic", "gen_ai.request.model": model}
+    assert find_data_point(metric, **attrs, **{"gen_ai.token.modality": "text"}).value == 40

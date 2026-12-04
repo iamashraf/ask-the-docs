@@ -152,16 +152,7 @@ def analyze(query: str, history: list[Turn], settings: Settings) -> Route:
             "gen_ai.provider.name": settings.generator.provider,
             "gen_ai.request.model": settings.generator.model,
         }
-        if result.input_tokens is not None:
-            span.set_attribute("gen_ai.usage.input_tokens", result.input_tokens)
-            metrics.gen_ai_client_inference_usage_input_tokens.add(
-                result.input_tokens, {**attrs, "gen_ai.token.modality": "text"}
-            )
-        if result.output_tokens is not None:
-            span.set_attribute("gen_ai.usage.output_tokens", result.output_tokens)
-            metrics.gen_ai_client_inference_usage_output_tokens.add(
-                result.output_tokens, {**attrs, "gen_ai.token.modality": "text"}
-            )
+        metrics.record_token_usage(span, attrs, result)
         metrics.gen_ai_client_inference_duration.record(duration, attrs)
         metrics.route_latency_seconds.record(duration)
 

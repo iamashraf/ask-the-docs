@@ -1,8 +1,10 @@
+import pytest
 from opentelemetry import metrics as metrics_api
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 
 from ask_the_docs import metrics
+from ask_the_docs.llm import GenerationResult
 
 reader = InMemoryMetricReader()
 # set_meter_provider only takes effect once per process; later calls elsewhere
@@ -186,3 +188,60 @@ def test_gen_ai_client_inference_usage_output_tokens_records_count():
         },
     )
     assert point.value >= 7
+
+
+class _Span:
+    def __init__(self):
+        self.attrs = {}
+
+    def set_attribute(self, k, v):
+        self.attrs[k] = v
+
+
+def _record(model, **counts):
+    attrs = {"gen_ai.operation.name": "chat", "gen_ai.provider.name": "anthropic", "gen_ai.request.model": model}
+    span = _Span()
+    metrics.record_token_usage(span, attrs, GenerationResult(text="", **counts))
+    return span.attrs, {**attrs, "gen_ai.token.modality": "text"}
+
+
+def _value(name, attributes):
+    return find_data_point(find_metric(get_metrics_data(), name), **attributes).value
+
+
+def test_record_token_usage_counts_cached_tokens_in_the_input_total():
+    span_attrs, attrs = _record(
+        "m-cached", input_tokens=10, output_tokens=5, cache_read_input_tokens=700, cache_creation_input_tokens=300
+    )
+
+    assert span_attrs == {
+        "gen_ai.usage.input_tokens": 1010,
+        "gen_ai.usage.output_tokens": 5,
+        "gen_ai.usage.cache_read.input_tokens": 700,
+        "gen_ai.usage.cache_write.input_tokens": 300,
+    }
+    assert _value("gen_ai.client.inference.usage.input_tokens", attrs) == 1010
+    assert _value("gen_ai.client.inference.usage.cache_read.input_tokens", attrs) == 700
+    assert _value("gen_ai.client.inference.usage.cache_write.input_tokens", attrs) == 300
+
+
+@pytest.mark.parametrize("cache", [None, 0])
+def test_record_token_usage_omits_absent_or_zero_cache_counts(cache):
+    span_attrs, _ = _record(
+        "m-uncached", input_tokens=10, output_tokens=5, cache_read_input_tokens=cache, cache_creation_input_tokens=cache
+    )
+
+    assert span_attrs == {"gen_ai.usage.input_tokens": 10, "gen_ai.usage.output_tokens": 5}
+
+
+def test_record_token_usage_does_not_invent_an_input_total():
+    span_attrs, _ = _record("m-none", input_tokens=None, output_tokens=None, cache_read_input_tokens=700)
+
+    assert "gen_ai.usage.input_tokens" not in span_attrs
+
+
+def test_record_token_usage_accepts_no_result():
+    span = _Span()
+    metrics.record_token_usage(span, {}, None)
+
+    assert span.attrs == {}

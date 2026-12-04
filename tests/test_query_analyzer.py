@@ -1,3 +1,5 @@
+from unittest.mock import Mock
+
 from ask_the_docs.config import ProviderConfig, Settings
 from ask_the_docs.llm import GenerationResult
 from ask_the_docs.query_analyzer import (
@@ -144,3 +146,15 @@ def test_classify_query_records_gen_ai_inference_duration_on_fallback_path(monke
     classify_query("anything", make_settings())
 
     assert _histogram_count("gen_ai.client.inference.duration", **GEN_AI_DURATION_ATTRS) - before == 1
+
+
+def test_cache_classify_records_cache_read_tokens(monkeypatch):
+    model = "cache-classify"
+    result = GenerationResult(text="answer [1]", input_tokens=5, output_tokens=7, cache_read_input_tokens=40)
+    monkeypatch.setattr("ask_the_docs.query_analyzer.get_llm_client", lambda _: Mock(generate_with_usage=Mock(return_value=result)))
+
+    classify_query("anything", Settings(generator=ProviderConfig(provider="anthropic", model=model, api_key="x"), judge=ProviderConfig(provider="anthropic", model=model, api_key="x")))
+
+    metric = find_metric(get_metrics_data(), "gen_ai.client.inference.usage.cache_read.input_tokens")
+    attrs = {"gen_ai.operation.name": "chat", "gen_ai.provider.name": "anthropic", "gen_ai.request.model": model}
+    assert find_data_point(metric, **attrs, **{"gen_ai.token.modality": "text"}).value == 40

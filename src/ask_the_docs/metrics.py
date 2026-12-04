@@ -78,6 +78,16 @@ gen_ai_client_inference_usage_output_tokens = meter.create_counter(
     unit="{token}",
     description="Output tokens used per GenAI client inference operation",
 )
+gen_ai_client_inference_usage_cache_read_input_tokens = meter.create_counter(
+    "gen_ai.client.inference.usage.cache_read.input_tokens",
+    unit="{token}",
+    description="Input tokens served from the provider's prompt cache",
+)
+gen_ai_client_inference_usage_cache_write_input_tokens = meter.create_counter(
+    "gen_ai.client.inference.usage.cache_write.input_tokens",
+    unit="{token}",
+    description="Input tokens written to the provider's prompt cache",
+)
 
 ingest_job_total = meter.create_counter(
     "ingest_job", description="Ingestion jobs processed by the worker, by outcome"
@@ -97,3 +107,22 @@ worker_job_latency_seconds = meter.create_histogram(
     description="Time from job enqueue to completion",
     explicit_bucket_boundaries_advisory=(1, 5, 10, 30, 60, 120, 300, 600, 900, 1800),
 )
+
+
+def record_token_usage(span, attrs: dict, usage) -> None:
+    """Records one LLM call's token counts; usage is a result object, or None when the call produced none."""
+    cache_read = getattr(usage, "cache_read_input_tokens", None)
+    cache_write = getattr(usage, "cache_creation_input_tokens", None)
+    input_tokens = getattr(usage, "input_tokens", None)
+    if input_tokens is not None:
+        # The convention's input count includes cached tokens, which Anthropic reports separately.
+        input_tokens += (cache_read or 0) + (cache_write or 0)
+    for suffix, value, counter in (
+        ("input_tokens", input_tokens, gen_ai_client_inference_usage_input_tokens),
+        ("output_tokens", getattr(usage, "output_tokens", None), gen_ai_client_inference_usage_output_tokens),
+        ("cache_read.input_tokens", cache_read or None, gen_ai_client_inference_usage_cache_read_input_tokens),
+        ("cache_write.input_tokens", cache_write or None, gen_ai_client_inference_usage_cache_write_input_tokens),
+    ):
+        if value is not None:
+            span.set_attribute(f"gen_ai.usage.{suffix}", value)
+            counter.add(value, {**attrs, "gen_ai.token.modality": "text"})

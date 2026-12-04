@@ -1859,3 +1859,16 @@ def test_answer_meta_fallback_uses_standalone_and_search_query(monkeypatch):
 
     assert mock_compute.call_args.args[0] == "which papers cover LoRA?"
     assert mock_compute.call_args.kwargs["search_query"] == "LoRA papers"
+
+
+def test_cache_answer_records_cache_read_tokens(monkeypatch):
+    model = "cache-answer"
+    result = GenerationResult(text="answer [1]", input_tokens=5, output_tokens=7, cache_read_input_tokens=40)
+    monkeypatch.setattr("ask_the_docs.answer.get_llm_client", lambda _: Mock(generate_with_usage=Mock(return_value=result)))
+    monkeypatch.setattr("ask_the_docs.answer.retrieve", lambda query, settings, k, search_query=None: [Document(page_content="c", metadata={"source": "a.pdf"})])
+
+    _compute_answer("What is X?", Settings(generator=ProviderConfig(provider="anthropic", model=model, api_key="x"), judge=ProviderConfig(provider="anthropic", model=model, api_key="x")), k=5)
+
+    metric = find_metric(get_metrics_data(), "gen_ai.client.inference.usage.cache_read.input_tokens")
+    attrs = {"gen_ai.operation.name": "chat", "gen_ai.provider.name": "anthropic", "gen_ai.request.model": model}
+    assert find_data_point(metric, **attrs, **{"gen_ai.token.modality": "text"}).value == 40
