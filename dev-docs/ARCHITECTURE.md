@@ -87,7 +87,8 @@ build status (`ok`, `skipped` or `failed: <ExceptionClass>`) appears as
 Graph indexing is incremental. `build_index` tells `build_graph` which
 sources were new, replaced, or re-ingested with no chunks. The graph drops
 those sources' facts: their `chunk_refs` on entities and `RELATED_TO` edges,
-and any entity or edge left with none. It then extracts only the new chunks.
+and any entity or edge left with none. It then processes every chunk of those
+sources, and unchanged chunk text reuses its cached extraction.
 It resolves new entity names against the existing entity names, and existing
 names win as canonical. Community detection and summaries then re-run over
 the whole graph. An unchanged re-ingest does no extraction.
@@ -157,13 +158,15 @@ the API or the queue.
 - **Idempotent ingestion.** Each source gets a content hash over its page
   contents (length-separated), chunk size, chunk overlap, content format, and
   the embedding model. The pipeline skips an indexed source with the same
-  hash. Changing any of those inputs re-embeds the source on the next index,
-  so existing indexes re-embed once after an upgrade. A changed source is
-  replaced by inserting the new chunks first, with deterministic ids
-  `source_doc_id:hash:chunk_index`, then deleting only the stale old ids. A
-  failed or repeated run neither loses nor duplicates data. A failure partway
-  through a multi-batch insert can leave old and new chunks together until the
-  next run cleans up.
+  hash.
+- **Chunk-level updates.** A chunk's id is `source_doc_id:chunk_hash`, where
+  the chunk hash covers the embedding model and the chunk text. For a changed
+  source, only chunks with new ids are embedded. Kept chunks get a metadata
+  update, and missing ones are deleted, in that order. Identical chunks within
+  a source are stored once. A source indexed with the older id format is
+  re-embedded in full the first time it changes. A failed run can leave old and
+  new chunks together until the next run cleans up. Two concurrent runs on one
+  source can drop a chunk until the next ingest.
 - **Cross-encoder reranking.** A separate, more expensive model scores
   (query, chunk) pairs jointly and re-sorts the merged candidate pool before
   the pipeline truncates to the final k.

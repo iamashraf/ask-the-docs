@@ -8,6 +8,9 @@ architecture.
 ## Prerequisites
 
 - Podman (or Docker) with `compose` support.
+- [Ollama](https://ollama.com) installed and running on your machine, with
+  `ollama pull nomic-embed-text`. Embeddings always run on it, because
+  Anthropic has no embeddings API.
 - An Anthropic API key. The generator and the judge both default to Claude.
   Export `ANTHROPIC_API_KEY` before `podman compose up`. Processes that run
   on the host (the CLI, `uv run ask-the-docs serve`) can instead use an
@@ -28,22 +31,25 @@ cp .env.example .env.local
 
 `.env.example` is a committed reference file. The app loads `.env.local`,
 which is git-ignored. Never commit it. The defaults
-already use Claude and the right service names for the containerized setup.
+already use Claude. Compose points `app` and `worker` at the Ollama on your
+machine through `host.containers.internal`, Podman's name for the host.
 Anthropic looks for a credential in this order: `GENERATOR__API_KEY` or
 `JUDGE__API_KEY`, then `ANTHROPIC_API_KEY`, then the `ant auth login` session
 (host processes only). Containers need `ANTHROPIC_API_KEY`.
 
 ```bash
-podman compose up -d ollama-init   # starts Ollama, waits until healthy,
-                                    # pulls nomic-embed-text
 podman compose build app
 ```
 
-Embeddings always run on Ollama, because Anthropic has no embeddings API.
-To also pull local chat models, run
-`OLLAMA_PULL_MODELS="nomic-embed-text llama3.1:8b" podman compose up -d ollama-init`.
-Model pulls happen once. Re-running `ollama-init` later is a
-fast no-op (`ollama pull` skips already-present models).
+To use local chat models too, pull them with `ollama pull llama3.1:8b`.
+
+**Ollama in a container instead.** Stop the Ollama on your machine, because
+both use port 11434. In `docker-compose.yml`, set `OLLAMA_BASE_URL` to
+`http://ollama:11434` and restore the `ollama-init` entries under `depends_on`.
+Then run `podman compose --profile local-ollama up -d ollama-init`. It pulls
+the models in `OLLAMA_PULL_MODELS` (default `nomic-embed-text`). Keep
+`--profile local-ollama` on later `up` commands.
+
 Building the app image needs about 20 GB of free disk at its peak. The
 finished image is about 5 GB.
 
@@ -99,7 +105,7 @@ curl -X POST localhost:8000/v1/ask -H "Content-Type: application/json" \
 ## Network access
 
 Compose publishes every port on `127.0.0.1` only: the API (8000), the chat UI
-(3000), Ollama (11434), and Neo4j (7687). Only your machine can reach them.
+(3000), Neo4j (7687), and the optional Ollama container (11434). Only your machine can reach them.
 Inside the `app` container the API listens on `0.0.0.0`, set by `API_HOST`,
 because the port mapping needs that. Outside a container, `API_HOST` defaults
 to `127.0.0.1`.
@@ -327,7 +333,7 @@ curl -X POST localhost:8000/v1/index -H "Content-Type: application/json" -d '{}'
 Walks `data/documents/` for files with a supported extension and runs the
 same ingest pipeline on each, so you do not name files individually.
 Re-running it on unchanged files is safe. It skips a source whose content hash
-matches the indexed one and replaces a changed source.
+matches the indexed one. For a changed source, it embeds only the new chunks.
 
 Like `/v1/ingest`, the API returns `202 {"job_id": "...", "status":
 "queued"}` and runs the walk and ingest in the `worker`. Poll `GET
@@ -423,9 +429,9 @@ tests above.
 
 ## Troubleshooting
 
-- **Connection error reaching Ollama.** Check that `podman compose ps` shows
-  `ollama` healthy. Confirm `.env.local`'s `*_BASE_URL` values say `ollama`,
-  not `localhost`. Inside a container, `localhost` means that container.
+- **Connection error reaching Ollama.** Check that Ollama is running on your
+  machine (`ollama list`). Inside a container, `localhost` means that
+  container, so containers use `host.containers.internal`.
 - **Permission denied writing to `data/`.** The app runs as a non-root user
   inside the container. Run `chmod -R a+rwX data/` on the host, or run Podman
   with `--userns=keep-id`.
@@ -437,10 +443,10 @@ tests above.
   publishes ports on `127.0.0.1` only. See Network access above.
 - **Error that names `NEO4J_PASSWORD`.** `GRAPH_ENABLED=true` needs a password
   of your own. See Enable Graph RAG above.
-- **Ollama cuts off long prompts.** Raise the context window with
-  `OLLAMA_CONTEXT_LENGTH` (default 8192) in your shell or a project-level
-  `.env` file, then recreate the `ollama` container. Compose does not read it
-  from `.env.local`.
+- **Ollama cuts off long prompts.** Raise the context window in your Ollama
+  app's settings. For the container option, set `OLLAMA_CONTEXT_LENGTH`
+  (default 8192) in your shell or a project-level `.env` file, then recreate
+  the `ollama` container. Compose does not read it from `.env.local`.
 - **`UrlSecurityError` on a real public URL.** Check that the host resolves
   publicly (`dig <host>`). The error should trigger only for private,
   loopback, or internal addresses.

@@ -35,7 +35,8 @@ telemetry endpoint.
   and a global (corpus-theme) search path next to hybrid retrieval. It is off
   by default.
 - **Containerized.** `podman compose` (or `docker compose`) runs the whole
-  stack: Ollama, Valkey, the app, and the chat UI. Nothing else to install.
+  stack: Valkey, NATS, the app, the worker, and the chat UI. Ollama runs on
+  your machine for embeddings.
 - **Ingestion checks.** Local paths are checked for traversal, file type,
   and size. URLs are checked against private, loopback, and internal
   addresses on every redirect. There is no malware scanning or sandboxed
@@ -65,7 +66,7 @@ exporters retry and log warnings.
 git clone <this-repo> && cd ask-the-docs
 cp .env.example .env.local        # reference copy -> your local config
 export ANTHROPIC_API_KEY=sk-ant-...  # compose passes it into app and worker
-podman compose up -d ollama-init  # starts Ollama, pulls the embedding model (first run only)
+ollama pull nomic-embed-text      # needs Ollama installed and running on your machine
 podman compose up -d --build app  # builds if missing, rebuilds if stale, then starts it
 ```
 
