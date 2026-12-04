@@ -286,8 +286,8 @@ def _chunk_id(chunk: Document) -> str:
 def build_index(docs: list[Document], settings: Settings, full_graph_rebuild: bool = False) -> str | None:
     """Idempotent: a source whose existing chunks already match its fresh
     content hash and count is skipped entirely (no re-embed, no re-insert);
-    any other source (new, changed, or a stale partial-write leftover) has
-    its existing chunks deleted and replaced. Returns the graph build status
+    any other source (new, changed, or a stale partial-write leftover) embeds
+    only chunks not already stored, updates the kept ones' metadata and deletes the rest. Returns the graph build status
     (see build_graph), or None when graph_enabled is off. The graph is updated
     incrementally for the replaced/deleted sources unless full_graph_rebuild."""
     chunks = chunk_documents(docs, embedding_model=_embedding_model_name(settings))
@@ -299,7 +299,7 @@ def build_index(docs: list[Document], settings: Settings, full_graph_rebuild: bo
     # deleted, which a chunks-only loop would silently skip.
     attempted_source_ids = {doc.metadata["source_doc_id"] for doc in docs}
 
-    pending: list[tuple[str, list[Document], list[str]]] = []
+    pending: list[tuple[str, list[Document], set[str]]] = []
     mutated = False
     try:
         for source_doc_id in attempted_source_ids:
@@ -317,17 +317,25 @@ def build_index(docs: list[Document], settings: Settings, full_graph_rebuild: bo
                     and len(existing["ids"]) == len(source_chunks)
                 ):
                     continue
-            new_ids = {_chunk_id(c) for c in source_chunks}
-            pending.append((source_doc_id, source_chunks, [i for i in existing["ids"] if i not in new_ids]))
+            pending.append((source_doc_id, source_chunks, set(existing["ids"])))
 
-        # Insert-then-delete per source with deterministic ids: a failed insert
+        # Insert, update, then delete per source with deterministic ids: a failed insert
         # leaves the old chunks intact, and a redelivered or concurrent run
         # upserts the same ids instead of duplicating.
-        for _, source_chunks, stale_ids in pending:
-            for i in range(0, len(source_chunks), INDEX_WRITE_BATCH_SIZE):
-                batch = source_chunks[i : i + INDEX_WRITE_BATCH_SIZE]
+        # shortcut: a concurrent run on one source can delete a chunk this run kept; the next ingest repairs it.
+        for _, source_chunks, existing_ids in pending:
+            new = [c for c in source_chunks if _chunk_id(c) not in existing_ids]
+            kept = [c for c in source_chunks if _chunk_id(c) in existing_ids]
+            for i in range(0, len(new), INDEX_WRITE_BATCH_SIZE):
+                batch = new[i : i + INDEX_WRITE_BATCH_SIZE]
                 mutated = True
                 index.add_documents(batch, ids=[_chunk_id(c) for c in batch])
+            for i in range(0, len(kept), INDEX_WRITE_BATCH_SIZE):
+                batch = kept[i : i + INDEX_WRITE_BATCH_SIZE]
+                mutated = True
+                # Metadata only: passing documents here would recompute their embeddings.
+                index._collection.update(ids=[_chunk_id(c) for c in batch], metadatas=[c.metadata for c in batch])
+            stale_ids = list(existing_ids - {_chunk_id(c) for c in source_chunks})
             if stale_ids:
                 mutated = True
                 index.delete(ids=stale_ids)

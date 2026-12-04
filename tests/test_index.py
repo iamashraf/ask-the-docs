@@ -588,6 +588,79 @@ def test_build_index_keeps_identical_text_from_two_documents(tmp_path, monkeypat
     assert get_chunk_count(settings) == 2
 
 
+class _RecordingEmbeddings(FakeEmbeddings):
+    def __init__(self):
+        self.texts: list[str] = []
+
+    def embed_documents(self, texts):
+        self.texts.extend(texts)
+        return super().embed_documents(texts)
+
+
+def _stored_chunk(settings, text: str):
+    stored = load_index(settings).get(include=["documents", "metadatas", "embeddings"])
+    i = stored["documents"].index(text)
+    return list(stored["embeddings"][i]), stored["metadatas"][i]
+
+
+def test_build_index_embeds_only_new_chunks_and_refreshes_kept_ones(tmp_path, monkeypatch):
+    recording = _RecordingEmbeddings()
+    monkeypatch.setattr("ask_the_docs.index.get_embeddings", lambda settings: recording)
+    settings = make_settings(tmp_path)
+    build_index([_markdown_doc("Alpha", "Beta", "Gone")], settings)
+    vector_before, metadata_before = _stored_chunk(settings, "Beta\nBeta body text.")
+    recording.texts.clear()
+
+    build_index([_markdown_doc("Alpha", "Inserted", "Beta")], settings)
+
+    assert recording.texts == ["Inserted\nInserted body text."]
+    vector_after, metadata_after = _stored_chunk(settings, "Beta\nBeta body text.")
+    assert vector_after == vector_before
+    assert (metadata_before["chunk_index"], metadata_after["chunk_index"]) == (1, 2)
+    assert metadata_after["content_hash"] != metadata_before["content_hash"]
+    assert get_chunk_count(settings) == 3
+
+
+def test_build_index_a_pure_removal_embeds_nothing_and_bumps_the_generation(tmp_path, monkeypatch):
+    recording = _RecordingEmbeddings()
+    monkeypatch.setattr("ask_the_docs.index.get_embeddings", lambda settings: recording)
+    settings = make_settings(tmp_path)
+    build_index([_markdown_doc("Alpha", "Beta")], settings)
+    generation = get_index_generation(settings)
+    recording.texts.clear()
+
+    build_index([_markdown_doc("Alpha")], settings)
+
+    assert recording.texts == []
+    assert get_chunk_count(settings) == 1
+    assert get_index_generation(settings) == generation + 1
+
+
+def test_build_index_reingesting_an_unchanged_doc_with_duplicates_is_a_noop(tmp_path, monkeypatch):
+    recording = _RecordingEmbeddings()
+    monkeypatch.setattr("ask_the_docs.index.get_embeddings", lambda settings: recording)
+    settings = make_settings(tmp_path)
+    build_index([_markdown_doc("Notice", "Body", "Notice")], settings)
+    generation = get_index_generation(settings)
+    recording.texts.clear()
+
+    build_index([_markdown_doc("Notice", "Body", "Notice")], settings)
+
+    assert recording.texts == []
+    assert get_index_generation(settings) == generation
+
+
+def test_build_index_passes_kept_chunks_of_a_changed_source_to_build_graph(tmp_path, monkeypatch):
+    monkeypatch.setattr("ask_the_docs.index.get_embeddings", lambda settings: FakeEmbeddings())
+    captured = _capture_build_graph(monkeypatch)
+    settings = make_settings(tmp_path, graph_enabled=True)
+    build_index([_markdown_doc("Alpha", "Beta")], settings)
+
+    build_index([_markdown_doc("Alpha", "Inserted", "Beta")], settings)
+
+    assert [c.metadata["chunk_index"] for c in captured[1][0]] == [0, 1, 2]
+
+
 def test_get_all_chunks_returns_every_indexed_chunk(tmp_path, monkeypatch):
     monkeypatch.setattr("ask_the_docs.index.get_embeddings", lambda settings: FakeEmbeddings())
     settings = make_settings(tmp_path)
