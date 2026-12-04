@@ -156,7 +156,8 @@ tagged data, and escape closing tags inside them.
 Graph indexing is incremental. When a source is new, replaced, or re-ingested
 with no chunks, `build_index` tells `build_graph` which sources changed. The
 graph drops their facts (`chunk_refs` on entities and `RELATED_TO` edges, and
-any entity or edge left with none) and extracts only the new chunks. It
+any entity or edge left with none) and processes every chunk of those
+sources. Unchanged chunk text reuses its cached extraction. It
 resolves new entities against the existing entity names, and existing names
 win as canonical. Community detection and summaries then re-run over the whole
 graph. An unchanged re-ingest does no extraction.
