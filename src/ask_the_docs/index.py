@@ -124,7 +124,7 @@ def chunk_documents(docs: list[Document], embedding_model: str) -> list[Document
     Documents tagged content_format="markdown" (.md sources, and PDFs
     converted to markdown upstream) are split header-first (see
     _split_markdown_document); every other source type keeps today's plain
-    char-based splitting."""
+    char-based splitting. Identical chunks within one source are kept once."""
     source_hashes = _hash_sources(docs, embedding_model)
     generic_splitter = RecursiveCharacterTextSplitter(chunk_size=CHUNK_SIZE, chunk_overlap=CHUNK_OVERLAP)
     chunks: list[Document] = []
@@ -133,6 +133,11 @@ def chunk_documents(docs: list[Document], embedding_model: str) -> list[Document
             chunks.extend(_split_markdown_document(doc))
         else:
             chunks.extend(generic_splitter.split_documents([doc]))
+
+    unique: dict[tuple[str, str], Document] = {}
+    for chunk in chunks:
+        unique.setdefault((chunk.metadata["source_doc_id"], chunk.page_content), chunk)
+    chunks = list(unique.values())
 
     totals: dict[str, int] = {}
     for chunk in chunks:
@@ -273,7 +278,9 @@ def _group_by_source(chunks: list[Document]) -> dict[str, list[Document]]:
 
 
 def _chunk_id(chunk: Document) -> str:
-    return f"{chunk.metadata['source_doc_id']}:{chunk.metadata['content_hash'][:16]}:{chunk.metadata['chunk_index']}"
+    # From the text, not the position, so an unchanged chunk keeps its id when others move around it.
+    digest = hashlib.sha256(f"{chunk.metadata['embedding_model']}\0{chunk.page_content}".encode()).hexdigest()
+    return f"{chunk.metadata['source_doc_id']}:{digest[:16]}"
 
 
 def build_index(docs: list[Document], settings: Settings, full_graph_rebuild: bool = False) -> str | None:

@@ -524,8 +524,8 @@ def test_build_index_replace_leaves_only_the_new_deterministic_chunk_ids(tmp_pat
 
     build_index([doc_v2], settings)
 
-    new_hash = chunk_documents([doc_v2], embedding_model="nomic-embed-text")[0].metadata["content_hash"]
-    assert load_index(settings).get()["ids"] == [f"docA:{new_hash[:16]}:0"]
+    chunk_hash = hashlib.sha256(b"nomic-embed-text\0v2 text").hexdigest()[:16]
+    assert load_index(settings).get()["ids"] == [f"docA:{chunk_hash}"]
 
 
 def test_build_index_running_the_same_replace_twice_does_not_duplicate(tmp_path, monkeypatch):
@@ -543,6 +543,49 @@ def test_build_index_running_the_same_replace_twice_does_not_duplicate(tmp_path,
     build_index([doc_v2], settings)
 
     assert index._collection.count() == 1
+
+
+def _markdown_doc(*sections: str) -> Document:
+    text = "\n".join(f"## {name}\n{name} body text." for name in sections)
+    return Document(page_content=text, metadata={"source": "p.md", "source_doc_id": "docA", "content_format": "markdown"})
+
+
+def _stored_ids_by_text(settings) -> dict[str, str]:
+    stored = load_index(settings).get(include=["documents"])
+    return dict(zip(stored["documents"], stored["ids"]))
+
+
+def test_build_index_keeps_the_id_of_an_unchanged_chunk_that_moved(tmp_path, monkeypatch):
+    monkeypatch.setattr("ask_the_docs.index.get_embeddings", lambda settings: FakeEmbeddings())
+    settings = make_settings(tmp_path)
+    build_index([_markdown_doc("Alpha", "Beta")], settings)
+    before = _stored_ids_by_text(settings)
+
+    build_index([_markdown_doc("Alpha", "Inserted", "Beta")], settings)
+
+    after = _stored_ids_by_text(settings)
+    assert {text: after[text] for text in before} == before
+    assert len(after) == 3
+
+
+def test_build_index_stores_identical_chunks_of_one_document_once(tmp_path, monkeypatch):
+    monkeypatch.setattr("ask_the_docs.index.get_embeddings", lambda settings: FakeEmbeddings())
+    settings = make_settings(tmp_path)
+
+    build_index([_markdown_doc("Notice", "Body", "Notice")], settings)
+
+    metadatas = load_index(settings).get(include=["metadatas"])["metadatas"]
+    assert sorted((m["chunk_index"], m["total_chunks"]) for m in metadatas) == [(0, 2), (1, 2)]
+
+
+def test_build_index_keeps_identical_text_from_two_documents(tmp_path, monkeypatch):
+    monkeypatch.setattr("ask_the_docs.index.get_embeddings", lambda settings: FakeEmbeddings())
+    settings = make_settings(tmp_path)
+    docs = [Document(page_content="same text", metadata={"source": s, "source_doc_id": s}) for s in ("a", "b")]
+
+    build_index(docs, settings)
+
+    assert get_chunk_count(settings) == 2
 
 
 def test_get_all_chunks_returns_every_indexed_chunk(tmp_path, monkeypatch):
