@@ -158,7 +158,8 @@ cache hit ratio = cache read / input
 
 Treat a missing cache count as 0. The cache counts are absent when:
 
-- The count is zero, or the provider does not report it (Ollama).
+- The count is zero.
+- The provider is not Anthropic. The OpenAI and Ollama clients read no cache counts.
 - The call has no system prompt (query classification). Only the system prompt is marked for caching.
 - The system prompt is below the model's minimum cacheable length (512 tokens for
   `claude-haiku-5-5` and `claude-sonnet-5-5`). The router's prompt is close to
