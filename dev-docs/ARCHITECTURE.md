@@ -133,6 +133,40 @@ respectively. `ingest`, `index`, `ask`, and `evaluate` are the CLI's own
 direct, synchronous subcommands. They call the pipeline without going through
 the API or the queue.
 
+## Token usage
+
+A token is the unit a model reads and writes. Each routing, query
+classification and answer generation call records its counts on its trace span
+and adds them to counters (`metrics.record_token_usage`). Each retry of an
+answer is a separate span.
+
+| Span attribute (`gen_ai.usage.*`) | Meaning |
+|---|---|
+| `input_tokens` | All input, including cached tokens |
+| `output_tokens` | Tokens the model wrote |
+| `cache_read.input_tokens` | Input read from the prompt cache |
+| `cache_write.input_tokens` | Input written to the prompt cache |
+
+The prompt cache is Anthropic's store of a repeated prompt prefix. Anthropic
+reports its `input_tokens` without cached tokens, so the recorded total adds
+both cache counts back. This follows the OpenTelemetry GenAI convention.
+
+```text
+uncached input  = input - cache read - cache write
+cache hit ratio = cache read / input
+```
+
+Treat a missing cache count as 0. The cache counts are absent when:
+
+- The count is zero, or the provider does not report it (Ollama).
+- The call has no system prompt (query classification). Only the system prompt is marked for caching.
+- The system prompt is below the model's minimum cacheable length (512 tokens for
+  `claude-haiku-5-5` and `claude-sonnet-5-5`). The router's prompt is close to
+  it and the others are far below.
+
+Totals can undercount. Graph extraction, community summaries and the evaluation
+judge record no tokens. Neither does a structured answer that fails to parse.
+
 ## Concepts used
 
 - **Vector search.** Embeds chunks and the query into the same space and
