@@ -1,7 +1,11 @@
 name: ask-the-docs
 
 services:
+  # Off by default: the local Ollama Mac app on the host (11434) is used instead.
+  # To run Ollama in a container: stop the app, then `compose --profile local-ollama up`,
+  # re-add ollama-init to app/worker depends_on, and set OLLAMA_BASE_URL=http://ollama:11434.
   ollama:
+    profiles: ["local-ollama"]
     image: ollama/ollama
     volumes:
       - ollama_data:/root/.ollama
@@ -21,6 +25,7 @@ services:
   # ollama pull is idempotent, so re-running `compose up` later is a fast
   # no-op once the models are already present.
   ollama-init:
+    profiles: ["local-ollama"]
     image: ollama/ollama
     depends_on:
       ollama:
@@ -78,8 +83,8 @@ services:
     build: .
     command: ["serve"]
     depends_on:
-      ollama-init:
-        condition: service_completed_successfully
+      # ollama-init:   # only with --profile local-ollama
+      #   condition: service_completed_successfully
       valkey:
         condition: service_healthy
       nats:
@@ -93,6 +98,7 @@ services:
       # Listen on all interfaces inside the container so the published port
       # reaches it; the host side of the mapping is loopback only.
       - API_HOST=0.0.0.0
+      - OLLAMA_BASE_URL=http://host.containers.internal:11434
       - NATS_URL=nats://nats:4222
       # Read from the host shell; blank means the app falls back to GENERATOR__API_KEY.
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
@@ -117,8 +123,8 @@ services:
     build: .
     command: ["worker"]
     depends_on:
-      ollama-init:
-        condition: service_completed_successfully
+      # ollama-init:   # only with --profile local-ollama
+      #   condition: service_completed_successfully
       valkey:
         condition: service_healthy
       nats:
@@ -128,6 +134,7 @@ services:
     env_file:
       - .env.local
     environment:
+      - OLLAMA_BASE_URL=http://host.containers.internal:11434
       - NATS_URL=nats://nats:4222
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
     logging:
