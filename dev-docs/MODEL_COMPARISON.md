@@ -74,7 +74,7 @@ latency.
 ## Reproducing
 
 ```bash
-GENERATOR__PROVIDER=ollama GENERATOR__MODEL=<model> GENERATOR__BASE_URL=http://ollama:11434 \
+GENERATOR__PROVIDER=ollama GENERATOR__MODEL=<model> GENERATOR__BASE_URL=http://host.containers.internal:11434 \
   podman compose run app evaluate --questions evals/model_comparison_questions.yaml
 ```
 
@@ -82,5 +82,5 @@ Unload any other resident model first, so it does not compete for CPU with
 the run:
 
 ```bash
-podman compose exec ollama ollama stop <other-model>
+ollama stop <other-model>
 ```

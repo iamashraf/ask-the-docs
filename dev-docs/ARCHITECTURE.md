@@ -164,7 +164,8 @@ the API or the queue.
   source, only chunks with new ids are embedded. Kept chunks get a metadata
   update, and missing ones are deleted, in that order. Identical chunks within
   a source are stored once. A source indexed with the older id format is
-  re-embedded in full the first time it changes. A failed run can leave old and
+  re-embedded in full the first time it changes, or on its next ingest if it
+  holds identical chunks. A failed run can leave old and
   new chunks together until the next run cleans up. Two concurrent runs on one
   source can drop a chunk until the next ingest.
 - **Cross-encoder reranking.** A separate, more expensive model scores
@@ -254,7 +255,8 @@ the API or the queue.
   (`embeddings.py`) run on Ollama or HuggingFace, because Anthropic has no
   embeddings API.
 - **Podman or Docker compose.** One standard compose file defines the whole
-  stack (Ollama, Valkey, NATS, the app, the worker, the web UI, and Neo4j
-  under the `graph` profile). Every port is published on `127.0.0.1`.
+  stack (Valkey, NATS, the app, the worker, the web UI, Neo4j under the
+  `graph` profile, and Ollama under the `local-ollama` profile). By default
+  Ollama runs on the host. Every port is published on `127.0.0.1`.
   Podman's rootless, daemonless execution is the documented default, and
   Docker Compose works against the same file.
