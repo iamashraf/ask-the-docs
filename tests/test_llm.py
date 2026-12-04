@@ -375,6 +375,28 @@ def test_anthropic_generate_with_usage_missing_usage_field_returns_none(monkeypa
     assert result.response_model is None
 
 
+def test_anthropic_generate_with_usage_reports_cache_token_counts(monkeypatch):
+    class FakeMessages:
+        def create(self, **kwargs):
+            return SimpleNamespace(
+                content=[SimpleNamespace(text="hi")],
+                usage=SimpleNamespace(
+                    input_tokens=10, output_tokens=20, cache_creation_input_tokens=300, cache_read_input_tokens=700
+                ),
+                model="claude-haiku-5-5",
+            )
+
+    class FakeAnthropic:
+        def __init__(self, **kwargs):
+            self.messages = FakeMessages()
+
+    monkeypatch.setattr("ask_the_docs.llm.Anthropic", FakeAnthropic)
+
+    result = AnthropicLLMClient(model="claude-haiku-5-5", api_key="x").generate_with_usage("hi")
+
+    assert (result.cache_creation_input_tokens, result.cache_read_input_tokens) == (300, 700)
+
+
 def test_openai_generate_with_usage_reads_token_counts(monkeypatch):
     class FakeCompletions:
         def create(self, **kwargs):

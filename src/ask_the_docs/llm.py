@@ -65,6 +65,9 @@ class GenerationResult:
     input_tokens: int | None
     output_tokens: int | None
     response_model: str | None = None
+    # Anthropic only: input_tokens excludes these, so cache hit ratio = read / (input + creation + read).
+    cache_creation_input_tokens: int | None = None
+    cache_read_input_tokens: int | None = None
 
 
 @dataclasses.dataclass
@@ -207,11 +210,9 @@ class AnthropicLLMClient:
         # No temperature: several current Claude models reject it with HTTP 400.
         kwargs = {"model": self.model, "max_tokens": self.max_tokens, "messages": [{"role": "user", "content": prompt}]}
         if system is not None:
-            # Anthropic requires roughly 1024+ tokens (model-dependent) before a
-            # cache_control block actually caches anything; below that it's a
-            # silent no-op (cache_creation_input_tokens stays 0), not an error.
-            # This project's static system prompts are currently all smaller
-            # than that, so this is dormant until one of them grows past it.
+            # The cache minimum is model-dependent (512 tokens for claude-haiku-5-5 and
+            # claude-sonnet-5-5); below it this is a silent no-op, not an error. Only the
+            # router's analyze prompt (~510 tokens) is near it; the other system prompts are far below.
             kwargs["system"] = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
         try:
             response = self._client.messages.create(**kwargs)
@@ -231,6 +232,8 @@ class AnthropicLLMClient:
             input_tokens=getattr(usage, "input_tokens", None),
             output_tokens=getattr(usage, "output_tokens", None),
             response_model=getattr(response, "model", None),
+            cache_creation_input_tokens=getattr(usage, "cache_creation_input_tokens", None),
+            cache_read_input_tokens=getattr(usage, "cache_read_input_tokens", None),
         )
 
 
